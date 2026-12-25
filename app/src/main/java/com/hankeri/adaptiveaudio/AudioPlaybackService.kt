@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaSession
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +42,7 @@ class AudioPlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var blue: ExoPlayer? = null
     private var red: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
     private var fadeJob: Job? = null
     private var combat = false
     private var angle = 0f
@@ -72,6 +75,7 @@ class AudioPlaybackService : Service() {
         blue = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(audioAttrs, true)
             setMediaItem(MediaItem.fromUri(blueUri))
+            repeatMode = Player.REPEAT_MODE_ONE
             volume = 1f
             prepare()
             playWhenReady = true
@@ -79,10 +83,41 @@ class AudioPlaybackService : Service() {
         red = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(audioAttrs, false)
             setMediaItem(MediaItem.fromUri(redUri))
+            repeatMode = Player.REPEAT_MODE_ONE
             volume = 0f
             prepare()
             playWhenReady = true
         }
+        mediaSession = MediaSession.Builder(this, blue!!)
+            .setCallback(object : MediaSession.Callback {
+                override fun onMediaButtonEvent(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    intent: Intent
+                ): Boolean {
+                    if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+
+                    @Suppress("DEPRECATION")
+                    val keyEvent = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                        ?: return false
+
+                    val toggleKeys = setOf(
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        KeyEvent.KEYCODE_HEADSETPHOOK,
+                        KeyEvent.KEYCODE_MEDIA_PLAY,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE
+                    )
+
+                    if (keyEvent.keyCode !in toggleKeys) return false
+
+                    if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                        toggleCombat()
+                    }
+                    return true
+                }
+            })
+            .build()
+
         combat = false
         angle = 0f
         updateNotification("CALM MODE · Blue active")
@@ -150,6 +185,7 @@ class AudioPlaybackService : Service() {
     }
 
     private fun releasePlayers() {
+        mediaSession?.release(); mediaSession = null
         blue?.release(); blue = null
         red?.release(); red = null
     }
