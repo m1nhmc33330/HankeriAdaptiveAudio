@@ -104,7 +104,6 @@ class AudioPlaybackService : Service() {
 
                     val toggleKeys = setOf(
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                        KeyEvent.KEYCODE_HEADSETPHOOK,
                         KeyEvent.KEYCODE_MEDIA_PLAY,
                         KeyEvent.KEYCODE_MEDIA_PAUSE
                     )
