@@ -3,4 +3,4 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:notificationTimeout="0"
     android:canRequestFilterKeyEvents="true"
-    android:description="Toggle Hankeri combat music with either volume button" />
+    android:description="@string/accessibility_description" />
