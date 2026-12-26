@@ -37,61 +37,90 @@ class AudioPlaybackService : Service() {
         const val ACTION_NEXT_PHASE = "com.hankeri.adaptiveaudio.NEXT_PHASE"
         const val ACTION_SELECT_PHASE = "com.hankeri.adaptiveaudio.SELECT_PHASE"
 
-        const val EXTRA_PHASE1_URI = "phase1_uri"
-        const val EXTRA_PHASE2_URI = "phase2_uri"
-        const val EXTRA_PHASE3_URI = "phase3_uri"
-        const val EXTRA_CHASE_URI = "chase_uri"
+        const val EXTRA_PHASE_URIS = "phase_uris"
+        const val EXTRA_PHASE_COUNT = "phase_count"
         const val EXTRA_PHASE_INDEX = "phase_index"
 
         private const val CHANNEL_ID = "adaptive_audio_playback"
         private const val NOTIFICATION_ID = 42
         private const val FADE_DURATION = 2000L
+        private val ALLOWED_PHASE_COUNTS = setOf(2, 4, 6, 8)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val players = mutableListOf<ExoPlayer>()
+
     private var mediaSession: MediaSession? = null
     private var fadeJob: Job? = null
     private var currentPhase = 0
 
-    private val phaseNames = listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")
+    private fun phaseName(index: Int): String {
+        val number = index + 1
+        return if (index == players.lastIndex) {
+            "PHASE $number (CHASE)"
+        } else {
+            "PHASE $number"
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
         when (intent?.action) {
             ACTION_START -> {
                 startForegroundCompat()
-                val uris = listOf(
-                    intent.getStringExtra(EXTRA_PHASE1_URI),
-                    intent.getStringExtra(EXTRA_PHASE2_URI),
-                    intent.getStringExtra(EXTRA_PHASE3_URI),
-                    intent.getStringExtra(EXTRA_CHASE_URI)
-                )
-                if (uris.all { it != null }) {
-                    configurePlayers(uris.filterNotNull())
+
+                val uris = intent.getStringArrayListExtra(EXTRA_PHASE_URIS)
+                val requestedCount = intent.getIntExtra(EXTRA_PHASE_COUNT, 4)
+
+                if (
+                    requestedCount in ALLOWED_PHASE_COUNTS &&
+                    uris != null &&
+                    uris.size == requestedCount &&
+                    uris.all { it.isNotBlank() }
+                ) {
+                    configurePlayers(uris)
                 } else {
-                    updateNotification("Select all four music tracks first")
+                    updateNotification("Choose music for all selected phases")
                 }
             }
 
-            ACTION_PHASE_UP -> selectPhase((currentPhase + 1).coerceAtMost(3))
-            ACTION_PHASE_DOWN -> selectPhase((currentPhase - 1).coerceAtLeast(0))
-            ACTION_NEXT_PHASE -> selectPhase((currentPhase + 1) % 4)
+            ACTION_PHASE_UP -> {
+                selectPhase((currentPhase + 1).coerceAtMost(players.lastIndex))
+            }
+
+            ACTION_PHASE_DOWN -> {
+                selectPhase((currentPhase - 1).coerceAtLeast(0))
+            }
+
+            ACTION_NEXT_PHASE -> {
+                if (players.isNotEmpty()) {
+                    selectPhase((currentPhase + 1) % players.size)
+                }
+            }
+
             ACTION_SELECT_PHASE -> {
                 val index = intent.getIntExtra(EXTRA_PHASE_INDEX, 0)
-                selectPhase(index.coerceIn(0, 3))
+                selectPhase(index)
             }
+
             ACTION_STOP -> stopPlayback()
         }
+
         return START_STICKY
     }
 
     private fun configurePlayers(uris: List<String>) {
         releasePlayers()
+
+        currentPhase = 0
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -107,6 +136,7 @@ class AudioPlaybackService : Service() {
                 prepare()
                 playWhenReady = true
             }
+
             players.add(player)
         }
 
@@ -120,8 +150,9 @@ class AudioPlaybackService : Service() {
                     if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
 
                     @Suppress("DEPRECATION")
-                    val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
-                        ?: return false
+                    val event = intent.getParcelableExtra<KeyEvent>(
+                        Intent.EXTRA_KEY_EVENT
+                    ) ?: return false
 
                     val supportedKeys = setOf(
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -131,31 +162,46 @@ class AudioPlaybackService : Service() {
 
                     if (event.keyCode !in supportedKeys) return false
 
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        selectPhase((currentPhase + 1) % 4)
+                    if (
+                        event.action == KeyEvent.ACTION_DOWN &&
+                        event.repeatCount == 0 &&
+                        players.isNotEmpty()
+                    ) {
+                        selectPhase((currentPhase + 1) % players.size)
                     }
+
                     return true
                 }
             })
             .build()
 
-        currentPhase = 0
         getSharedPreferences("audio_setup", MODE_PRIVATE)
-            .edit().putInt("current_phase", 0).apply()
+            .edit()
+            .putInt("current_phase", 0)
+            .apply()
 
-        updateNotification("PHASE 1 active · All tracks looping")
+        updateNotification(
+            "${phaseName(0)} active · ${players.size} phases looping"
+        )
     }
 
     private fun selectPhase(target: Int) {
-        if (players.size != 4 || target !in 0..3 || target == currentPhase) return
+        if (
+            players.isEmpty() ||
+            target !in players.indices ||
+            target == currentPhase
+        ) return
 
         fadeJob?.cancel()
         currentPhase = target
 
         getSharedPreferences("audio_setup", MODE_PRIVATE)
-            .edit().putInt("current_phase", currentPhase).apply()
+            .edit()
+            .putInt("current_phase", currentPhase)
+            .apply()
 
         val startVolumes = players.map { it.volume }
+
         val instant = getSharedPreferences("audio_setup", MODE_PRIVATE)
             .getString("transition_mode", "smooth") == "instant"
 
@@ -163,20 +209,23 @@ class AudioPlaybackService : Service() {
             players.forEachIndexed { index, player ->
                 player.volume = if (index == target) 1f else 0f
             }
-            updateNotification("${phaseNames[target]} active")
+
+            updateNotification("${phaseName(target)} active")
             return
         }
 
-        updateNotification("Transitioning to ${phaseNames[target]}")
+        updateNotification("Transitioning to ${phaseName(target)}")
 
         fadeJob = scope.launch {
             val steps = 100
+
             for (step in 0..steps) {
                 val progress = step.toFloat() / steps
                 val eased = progress * progress * (3f - 2f * progress)
 
                 players.forEachIndexed { index, player ->
                     val endVolume = if (index == target) 1f else 0f
+
                     player.volume = startVolumes[index] +
                         (endVolume - startVolumes[index]) * eased
                 }
@@ -188,12 +237,13 @@ class AudioPlaybackService : Service() {
                 player.volume = if (index == target) 1f else 0f
             }
 
-            updateNotification("${phaseNames[target]} active")
+            updateNotification("${phaseName(target)} active")
         }
     }
 
     private fun startForegroundCompat() {
-        val notification = buildNotification("Preparing four music phases")
+        val notification = buildNotification("Preparing music phases")
+
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
                 NOTIFICATION_ID,
@@ -212,6 +262,7 @@ class AudioPlaybackService : Service() {
                 "Adaptive Audio playback",
                 NotificationManager.IMPORTANCE_LOW
             )
+
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
         }
@@ -248,6 +299,7 @@ class AudioPlaybackService : Service() {
     }
 
     private fun releasePlayers() {
+        fadeJob?.cancel()
         mediaSession?.release()
         mediaSession = null
 

@@ -11,6 +11,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -20,20 +21,38 @@ import androidx.core.content.ContextCompat
 @androidx.media3.common.util.UnstableApi
 class MainActivity : ComponentActivity() {
 
-    private val prefs by lazy { getSharedPreferences("audio_setup", MODE_PRIVATE) }
+    private val prefs by lazy {
+        getSharedPreferences("audio_setup", MODE_PRIVATE)
+    }
 
-    private lateinit var trackLabels: List<TextView>
-    private lateinit var status: TextView
-    private lateinit var volumeSwitch: Switch
-    private lateinit var transitionGroup: RadioGroup
-
-    private val phaseKeys = listOf(
-        "phase1_uri", "phase2_uri", "phase3_uri", "chase_uri"
-    )
+    private val phaseKeys = (1..8).map { "phase${it}_uri" }
 
     private val pickers = phaseKeys.mapIndexed { index, key ->
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) saveTrack(key, uri)
+        }
+    }
+
+    private lateinit var root: LinearLayout
+    private lateinit var trackContainer: LinearLayout
+    private lateinit var phaseButtonContainer: LinearLayout
+    private lateinit var phaseCountGroup: RadioGroup
+    private lateinit var trackLabels: MutableList<TextView>
+    private lateinit var status: TextView
+    private lateinit var volumeSwitch: Switch
+    private lateinit var transitionGroup: RadioGroup
+
+    private val phaseCount: Int
+        get() = prefs.getInt("phase_count", 4).let {
+            if (it in listOf(2, 4, 6, 8)) it else 4
+        }
+
+    private fun phaseName(index: Int, count: Int = phaseCount): String {
+        val number = index + 1
+        return if (number == count) {
+            "PHASE $number (CHASE)"
+        } else {
+            "PHASE $number"
         }
     }
 
@@ -50,20 +69,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 28, 24, 24)
             setBackgroundColor(0xFF10131B.toInt())
         }
 
-        fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
-            TextView(this).apply {
-                text = value
-                textSize = size
-                setTextColor(color)
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, 7, 0, 7)
+        fun text(
+            value: String,
+            size: Float,
+            color: Int,
+            bold: Boolean = false
+        ) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) {
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
+            setPadding(0, 7, 0, 7)
+        }
 
         fun addButton(label: String, action: () -> Unit) {
             root.addView(Button(this).apply {
@@ -73,27 +98,57 @@ class MainActivity : ComponentActivity() {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 6 }
+                ).apply {
+                    bottomMargin = 6
+                }
             })
         }
 
         root.addView(text("ADAPTIVE AUDIO", 28f, 0xFFFFFFFF.toInt(), true))
-        root.addView(text("Four synchronized music phases.", 14f, 0xFFADB7C8.toInt()))
+        root.addView(
+            text(
+                "Custom adaptive music phases.",
+                14f,
+                0xFFADB7C8.toInt()
+            )
+        )
 
-        val labels = mutableListOf<TextView>()
-        val phaseNames = listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")
+        root.addView(
+            text("PHASE COUNT", 18f, 0xFFFFFFFF.toInt(), true)
+        )
 
-        phaseNames.forEachIndexed { index, name ->
-            val label = text("$name · not selected", 15f, 0xFF8CCBFF.toInt(), true)
-            labels.add(label)
-            root.addView(label)
-            addButton("Choose $name music") {
-                pickers[index].launch(arrayOf("audio/*"))
-            }
+        phaseCountGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
         }
-        trackLabels = labels
 
-        root.addView(text("TRANSITION", 18f, 0xFFFFFFFF.toInt(), true))
+        listOf(2, 4, 6, 8).forEach { count ->
+            phaseCountGroup.addView(
+                RadioButton(this).apply {
+                    id = count
+                    text = "$count"
+                    textSize = 16f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(8, 8, 12, 8)
+                }
+            )
+        }
+
+        phaseCountGroup.check(phaseCount)
+
+        root.addView(phaseCountGroup)
+
+        root.addView(
+            text("MUSIC TRACKS", 18f, 0xFFFFFFFF.toInt(), true)
+        )
+
+        trackContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(trackContainer)
+
+        root.addView(
+            text("TRANSITION", 18f, 0xFFFFFFFF.toInt(), true)
+        )
 
         transitionGroup = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
@@ -104,6 +159,7 @@ class MainActivity : ComponentActivity() {
             text = "Smooth · 2-second crossfade"
             setTextColor(0xFFFFFFFF.toInt())
         }
+
         val instant = RadioButton(this).apply {
             id = 2
             text = "Instant · switch immediately"
@@ -112,57 +168,132 @@ class MainActivity : ComponentActivity() {
 
         transitionGroup.addView(smooth)
         transitionGroup.addView(instant)
+
         transitionGroup.check(
-            if (prefs.getString("transition_mode", "smooth") == "instant") 2 else 1
+            if (prefs.getString("transition_mode", "smooth") == "instant") {
+                2
+            } else {
+                1
+            }
         )
+
         transitionGroup.setOnCheckedChangeListener { _, checkedId ->
             prefs.edit().putString(
                 "transition_mode",
                 if (checkedId == 2) "instant" else "smooth"
             ).apply()
         }
+
         root.addView(transitionGroup)
 
-        root.addView(text("VOLUME BUTTON CONTROL", 18f, 0xFFFFFFFF.toInt(), true))
+        root.addView(
+            text("VOLUME BUTTON CONTROL", 18f, 0xFFFFFFFF.toInt(), true)
+        )
 
         volumeSwitch = Switch(this).apply {
             text = "Use volume buttons to change phases"
             setTextColor(0xFFFFFFFF.toInt())
             isChecked = prefs.getBoolean("volume_control_enabled", true)
+
             setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean("volume_control_enabled", checked).apply()
+                prefs.edit()
+                    .putBoolean("volume_control_enabled", checked)
+                    .apply()
             }
         }
+
         root.addView(volumeSwitch)
 
         addButton("ENABLE ACCESSIBILITY SERVICE") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        root.addView(text("PHASE SELECT", 18f, 0xFFFFFFFF.toInt(), true))
-        phaseNames.forEachIndexed { index, name ->
-            addButton("Play $name") {
-                sendPhase(index)
-            }
+        root.addView(
+            text("PHASE SELECT", 18f, 0xFFFFFFFF.toInt(), true)
+        )
+
+        phaseButtonContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(phaseButtonContainer)
+
+        addButton("START SELECTED PHASES") {
+            startPlayback()
         }
 
-        addButton("START ALL FOUR TRACKS") { startPlayback() }
         addButton("STOP PLAYBACK") {
             sendAction(AudioPlaybackService.ACTION_STOP)
             status.text = "Playback stopped"
         }
 
-        status = text("Ready · Select all four tracks", 16f, 0xFFFFFFFF.toInt(), true)
+        status = text("Ready · Select your music", 16f, 0xFFFFFFFF.toInt(), true)
         root.addView(status)
 
-        root.addView(text(
-            "Volume Up: next phase. Volume Down: previous phase. " +
-                "The wired headphone button advances phases and wraps from Chase to Phase 1.",
-            12f,
-            0xFFADB7C8.toInt()
-        ))
+        root.addView(
+            text(
+                "Volume Up: next phase. Volume Down: previous phase. " +
+                    "Wired headphone button: next phase, wrapping back to Phase 1.",
+                12f,
+                0xFFADB7C8.toInt()
+            )
+        )
 
-        setContentView(root)
+        phaseCountGroup.setOnCheckedChangeListener { _, checkedId ->
+            if (checkedId in listOf(2, 4, 6, 8)) {
+                prefs.edit().putInt("phase_count", checkedId).apply()
+                refreshLabels()
+                status.text = "$checkedId phases selected · Press Start to apply"
+            }
+        }
+
+        trackLabels = mutableListOf()
+
+        val scrollView = ScrollView(this).apply {
+            addView(root)
+        }
+        setContentView(scrollView)
+        refreshPhaseControls()
+    }
+
+    private fun refreshPhaseControls() {
+        if (!::trackContainer.isInitialized) return
+
+        trackContainer.removeAllViews()
+        phaseButtonContainer.removeAllViews()
+        trackLabels.clear()
+
+        val count = phaseCount
+
+        for (index in 0 until count) {
+            val name = phaseName(index, count)
+
+            val label = TextView(this).apply {
+                text = "$name · ${displayName(prefs.getString(phaseKeys[index], null))}"
+                textSize = 15f
+                setTextColor(0xFF8CCBFF.toInt())
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 7, 0, 7)
+            }
+
+            trackLabels.add(label)
+            trackContainer.addView(label)
+
+            trackContainer.addView(Button(this).apply {
+                text = "Choose $name music"
+                isAllCaps = false
+                setOnClickListener {
+                    pickers[index].launch(arrayOf("audio/*"))
+                }
+            })
+
+            phaseButtonContainer.addView(Button(this).apply {
+                text = "Play $name"
+                isAllCaps = false
+                setOnClickListener {
+                    sendPhase(index)
+                }
+            })
+        }
     }
 
     private fun saveTrack(key: String, uri: Uri) {
@@ -179,60 +310,81 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshLabels() {
-        phaseKeys.forEachIndexed { index, key ->
-            val uri = prefs.getString(key, null)
-            trackLabels[index].text =
-                "${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[index]} · ${displayName(uri)}"
-        }
+        if (!::trackLabels.isInitialized) return
 
-        val phase = prefs.getInt("current_phase", 0).coerceIn(0, 3)
-        status.text = "Current phase: ${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[phase]}"
+        refreshPhaseControls()
+
+        val count = phaseCount
+        val phase = prefs.getInt("current_phase", 0)
+            .coerceIn(0, count - 1)
+
+        status.text = "Current phase: ${phaseName(phase, count)}"
     }
 
     private fun displayName(raw: String?): String {
         if (raw == null) return "not selected"
-        return Uri.parse(raw).lastPathSegment?.substringAfterLast('/') ?: "selected"
+        return Uri.parse(raw).lastPathSegment
+            ?.substringAfterLast('/')
+            ?: "selected"
     }
 
     private fun startPlayback() {
-        val uris = phaseKeys.map { prefs.getString(it, null) }
+        val count = phaseCount
+        val uris = phaseKeys.take(count).map {
+            prefs.getString(it, null)
+        }
 
         if (uris.any { it == null }) {
-            status.text = "Choose all four music tracks first."
+            status.text = "Choose all $count music tracks first."
             return
         }
 
-        val intent = Intent(this, AudioPlaybackService::class.java).apply {
+        val intent = Intent(
+            this,
+            AudioPlaybackService::class.java
+        ).apply {
             action = AudioPlaybackService.ACTION_START
-            putExtra(AudioPlaybackService.EXTRA_PHASE1_URI, uris[0])
-            putExtra(AudioPlaybackService.EXTRA_PHASE2_URI, uris[1])
-            putExtra(AudioPlaybackService.EXTRA_PHASE3_URI, uris[2])
-            putExtra(AudioPlaybackService.EXTRA_CHASE_URI, uris[3])
+            putExtra(AudioPlaybackService.EXTRA_PHASE_COUNT, count)
+            putStringArrayListExtra(
+                AudioPlaybackService.EXTRA_PHASE_URIS,
+                ArrayList(uris.filterNotNull())
+            )
         }
 
         ContextCompat.startForegroundService(this, intent)
-        status.text = "Starting · PHASE 1"
+        status.text = "Starting · ${phaseName(0, count)}"
     }
 
     private fun sendPhase(index: Int) {
-        val intent = Intent(this, AudioPlaybackService::class.java).apply {
+        val intent = Intent(
+            this,
+            AudioPlaybackService::class.java
+        ).apply {
             action = AudioPlaybackService.ACTION_SELECT_PHASE
             putExtra(AudioPlaybackService.EXTRA_PHASE_INDEX, index)
         }
+
         startService(intent)
-        status.text = "Selected ${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[index]}"
+        status.text = "Selected ${phaseName(index)}"
     }
 
     private fun sendAction(action: String) {
-        startService(Intent(this, AudioPlaybackService::class.java).setAction(action))
+        startService(
+            Intent(this, AudioPlaybackService::class.java)
+                .setAction(action)
+        )
     }
 
     private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                100
+            )
         }
     }
 }
