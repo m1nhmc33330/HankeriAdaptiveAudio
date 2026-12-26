@@ -6,10 +6,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,16 +19,22 @@ import androidx.core.content.ContextCompat
 
 @androidx.media3.common.util.UnstableApi
 class MainActivity : ComponentActivity() {
-    private val prefs by lazy { getSharedPreferences("audio_setup", MODE_PRIVATE) }
-    private lateinit var blueLabel: TextView
-    private lateinit var redLabel: TextView
-    private lateinit var status: TextView
 
-    private val pickBlue = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) saveTrack("blue_uri", uri)
-    }
-    private val pickRed = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) saveTrack("red_uri", uri)
+    private val prefs by lazy { getSharedPreferences("audio_setup", MODE_PRIVATE) }
+
+    private lateinit var trackLabels: List<TextView>
+    private lateinit var status: TextView
+    private lateinit var volumeSwitch: Switch
+    private lateinit var transitionGroup: RadioGroup
+
+    private val phaseKeys = listOf(
+        "phase1_uri", "phase2_uri", "phase3_uri", "chase_uri"
+    )
+
+    private val pickers = phaseKeys.mapIndexed { index, key ->
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) saveTrack(key, uri)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,61 +44,149 @@ class MainActivity : ComponentActivity() {
         refreshLabels()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::trackLabels.isInitialized) refreshLabels()
+    }
+
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 36, 24, 24)
+            setPadding(24, 28, 24, 24)
             setBackgroundColor(0xFF10131B.toInt())
         }
-        fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView = TextView(this).apply {
-            text = value; textSize = size; setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 8, 0, 8)
+
+        fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
+            TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 7, 0, 7)
+            }
+
+        fun addButton(label: String, action: () -> Unit) {
+            root.addView(Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener { action() }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 6 }
+            })
         }
-        root.addView(text("HANKERI", 15f, 0xFF8B98AD.toInt(), true))
-        root.addView(text("ADAPTIVE AUDIO", 29f, 0xFFFFFFFF.toInt(), true))
-        root.addView(text("Two synchronized songs. One combat switch.", 14f, 0xFFADB7C8.toInt()))
-        blueLabel = text("BLUE VERSION · not selected", 16f, 0xFF62B5FF.toInt(), true)
-        root.addView(blueLabel)
-        root.addView(button("Choose Blue MP3") { pickBlue.launch(arrayOf("audio/mpeg", "audio/*")) })
-        redLabel = text("RED VERSION · not selected", 16f, 0xFFFF7777.toInt(), true)
-        root.addView(redLabel)
-        root.addView(button("Choose Red MP3") { pickRed.launch(arrayOf("audio/mpeg", "audio/*")) })
-        root.addView(spacer())
-        root.addView(button("START BOTH TRACKS") { startBoth() })
-        root.addView(button("TOGGLE CALM / COMBAT") { sendAction(AudioPlaybackService.ACTION_TOGGLE) })
-        root.addView(button("STOP PLAYBACK") { sendAction(AudioPlaybackService.ACTION_STOP) })
-        root.addView(spacer())
-        status = text("Mode: CALM", 18f, 0xFFFFFFFF.toInt(), true)
+
+        root.addView(text("ADAPTIVE AUDIO", 28f, 0xFFFFFFFF.toInt(), true))
+        root.addView(text("Four synchronized music phases.", 14f, 0xFFADB7C8.toInt()))
+
+        val labels = mutableListOf<TextView>()
+        val phaseNames = listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")
+
+        phaseNames.forEachIndexed { index, name ->
+            val label = text("$name · not selected", 15f, 0xFF8CCBFF.toInt(), true)
+            labels.add(label)
+            root.addView(label)
+            addButton("Choose $name music") {
+                pickers[index].launch(arrayOf("audio/*"))
+            }
+        }
+        trackLabels = labels
+
+        root.addView(text("TRANSITION", 18f, 0xFFFFFFFF.toInt(), true))
+
+        transitionGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+        }
+
+        val smooth = RadioButton(this).apply {
+            id = 1
+            text = "Smooth · 2-second crossfade"
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        val instant = RadioButton(this).apply {
+            id = 2
+            text = "Instant · switch immediately"
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+
+        transitionGroup.addView(smooth)
+        transitionGroup.addView(instant)
+        transitionGroup.check(
+            if (prefs.getString("transition_mode", "smooth") == "instant") 2 else 1
+        )
+        transitionGroup.setOnCheckedChangeListener { _, checkedId ->
+            prefs.edit().putString(
+                "transition_mode",
+                if (checkedId == 2) "instant" else "smooth"
+            ).apply()
+        }
+        root.addView(transitionGroup)
+
+        root.addView(text("VOLUME BUTTON CONTROL", 18f, 0xFFFFFFFF.toInt(), true))
+
+        volumeSwitch = Switch(this).apply {
+            text = "Use volume buttons to change phases"
+            setTextColor(0xFFFFFFFF.toInt())
+            isChecked = prefs.getBoolean("volume_control_enabled", true)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("volume_control_enabled", checked).apply()
+            }
+        }
+        root.addView(volumeSwitch)
+
+        addButton("ENABLE ACCESSIBILITY SERVICE") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        root.addView(text("PHASE SELECT", 18f, 0xFFFFFFFF.toInt(), true))
+        phaseNames.forEachIndexed { index, name ->
+            addButton("Play $name") {
+                sendPhase(index)
+            }
+        }
+
+        addButton("START ALL FOUR TRACKS") { startPlayback() }
+        addButton("STOP PLAYBACK") {
+            sendAction(AudioPlaybackService.ACTION_STOP)
+            status.text = "Playback stopped"
+        }
+
+        status = text("Ready · Select all four tracks", 16f, 0xFFFFFFFF.toInt(), true)
         root.addView(status)
-        root.addView(text("Hardware shortcut", 18f, 0xFFFFFFFF.toInt(), true))
-        root.addView(text("Enable the Hankeri volume-key service below. Either Volume Up or Volume Down toggles combat. When enabled, those buttons are reserved for music switching instead of changing media volume.", 13f, 0xFFADB7C8.toInt()))
-        root.addView(button("ENABLE VOLUME BUTTON CONTROL") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-        root.addView(text("Tip: after enabling the service, return here and start both tracks. Test screen-off behavior on your phone before relying on it.", 12f, 0xFF8995A8.toInt()))
+
+        root.addView(text(
+            "Volume Up: next phase. Volume Down: previous phase. " +
+                "The wired headphone button advances phases and wraps from Chase to Phase 1.",
+            12f,
+            0xFFADB7C8.toInt()
+        ))
+
         setContentView(root)
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 8 }
-    }
-
-    private fun spacer() = TextView(this).apply { height = 12 }
-
     private fun saveTrack(key: String, uri: Uri) {
-        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+        }
+
         prefs.edit().putString(key, uri.toString()).apply()
         refreshLabels()
     }
 
     private fun refreshLabels() {
-        val blue = prefs.getString("blue_uri", null)
-        val red = prefs.getString("red_uri", null)
-        blueLabel.text = "BLUE VERSION · ${displayName(blue)}"
-        redLabel.text = "RED VERSION · ${displayName(red)}"
-        status.text = if (prefs.getBoolean("combat", false)) "Mode: COMBAT" else "Mode: CALM"
+        phaseKeys.forEachIndexed { index, key ->
+            val uri = prefs.getString(key, null)
+            trackLabels[index].text =
+                "${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[index]} · ${displayName(uri)}"
+        }
+
+        val phase = prefs.getInt("current_phase", 0).coerceIn(0, 3)
+        status.text = "Current phase: ${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[phase]}"
     }
 
     private fun displayName(raw: String?): String {
@@ -98,29 +194,44 @@ class MainActivity : ComponentActivity() {
         return Uri.parse(raw).lastPathSegment?.substringAfterLast('/') ?: "selected"
     }
 
-    private fun startBoth() {
-        val blue = prefs.getString("blue_uri", null)
-        val red = prefs.getString("red_uri", null)
-        if (blue == null || red == null) {
-            status.text = "Choose both MP3 files first."
+    private fun startPlayback() {
+        val uris = phaseKeys.map { prefs.getString(it, null) }
+
+        if (uris.any { it == null }) {
+            status.text = "Choose all four music tracks first."
             return
         }
+
         val intent = Intent(this, AudioPlaybackService::class.java).apply {
             action = AudioPlaybackService.ACTION_START
-            putExtra(AudioPlaybackService.EXTRA_BLUE_URI, blue)
-            putExtra(AudioPlaybackService.EXTRA_RED_URI, red)
+            putExtra(AudioPlaybackService.EXTRA_PHASE1_URI, uris[0])
+            putExtra(AudioPlaybackService.EXTRA_PHASE2_URI, uris[1])
+            putExtra(AudioPlaybackService.EXTRA_PHASE3_URI, uris[2])
+            putExtra(AudioPlaybackService.EXTRA_CHASE_URI, uris[3])
         }
+
         ContextCompat.startForegroundService(this, intent)
-        status.text = "Starting both tracks · CALM"
+        status.text = "Starting · PHASE 1"
+    }
+
+    private fun sendPhase(index: Int) {
+        val intent = Intent(this, AudioPlaybackService::class.java).apply {
+            action = AudioPlaybackService.ACTION_SELECT_PHASE
+            putExtra(AudioPlaybackService.EXTRA_PHASE_INDEX, index)
+        }
+        startService(intent)
+        status.text = "Selected ${listOf("PHASE 1", "PHASE 2", "PHASE 3", "CHASE")[index]}"
     }
 
     private fun sendAction(action: String) {
-        val intent = Intent(this, AudioPlaybackService::class.java).setAction(action)
-        startService(intent)
+        startService(Intent(this, AudioPlaybackService::class.java).setAction(action))
     }
 
     private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
     }

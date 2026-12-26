@@ -1,3 +1,4 @@
 <resources>
-    <string name="accessibility_description">Toggle Hankeri combat music with either volume button</string>
+    <string name="app_name">Adaptive Audio</string>
+    <string name="accessibility_description">Use volume buttons to switch music phases when enabled</string>
 </resources>

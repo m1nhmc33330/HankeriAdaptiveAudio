@@ -20,15 +20,24 @@ class VolumeKeyService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val isVolume =
-            event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+        val isVolume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
             event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 
-        if (!isVolume) return super.onKeyEvent(event)
+        if (!isVolume) return false
+
+        val enabled = getSharedPreferences("audio_setup", MODE_PRIVATE)
+            .getBoolean("volume_control_enabled", true)
+
+        if (!enabled) return false
 
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val intent = Intent(this, AudioPlaybackService::class.java)
-                .setAction(AudioPlaybackService.ACTION_TOGGLE)
+            val action = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                AudioPlaybackService.ACTION_PHASE_UP
+            } else {
+                AudioPlaybackService.ACTION_PHASE_DOWN
+            }
+
+            val intent = Intent(this, AudioPlaybackService::class.java).setAction(action)
             startService(intent)
         }
 
