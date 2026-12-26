@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var volumeSwitch: Switch
     private lateinit var transitionGroup: RadioGroup
+    private lateinit var songStartGroup: RadioGroup
 
     private val phaseCount: Int
         get() = prefs.getInt("phase_count", 4).let {
@@ -185,6 +186,47 @@ class MainActivity : ComponentActivity() {
         }
 
         root.addView(transitionGroup)
+
+        root.addView(
+            text("SONG START MODE", 18f, 0xFFFFFFFF.toInt(), true)
+        )
+
+        songStartGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+        }
+
+        val sameSecond = RadioButton(this).apply {
+            id = 1
+            text = "Same Second · continue at the same timestamp"
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+
+        val starter = RadioButton(this).apply {
+            id = 2
+            text = "Starter · start the switched song from 00:00"
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+
+        songStartGroup.addView(sameSecond)
+        songStartGroup.addView(starter)
+
+        songStartGroup.check(
+            if (prefs.getString("song_start_mode", "same_second") == "starter") {
+                2
+            } else {
+                1
+            }
+        )
+
+        songStartGroup.setOnCheckedChangeListener { _, checkedId ->
+            prefs.edit().putString(
+                "song_start_mode",
+                if (checkedId == 2) "starter" else "same_second"
+            ).apply()
+        }
+
+        root.addView(songStartGroup)
+
 
         root.addView(
             text("VOLUME BUTTON CONTROL", 18f, 0xFFFFFFFF.toInt(), true)

@@ -192,6 +192,18 @@ class AudioPlaybackService : Service() {
             target == currentPhase
         ) return
 
+        val prefs = getSharedPreferences("audio_setup", MODE_PRIVATE)
+        val songStartMode = prefs.getString("song_start_mode", "same_second")
+        val incomingPlayer = players[target]
+
+        val incomingPosition = if (songStartMode == "starter") {
+            0L
+        } else {
+            players[currentPhase].currentPosition.coerceAtLeast(0L)
+        }
+
+        incomingPlayer.seekTo(incomingPosition)
+
         fadeJob?.cancel()
         currentPhase = target
 
